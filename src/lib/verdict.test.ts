@@ -154,3 +154,86 @@ describe("8. 횡단보도 대기 (waitSec)", () => {
         expect(judge([train(300)], now, { meters: 375, waitSec: 120 }, settings).kind).toBe("keep-walking"); // 뛰면 330
     });
 });
+
+
+describe("9. 지금 시각이 0이 아닐 때", () => {
+    const realNow = 1_700_000_000_000;
+
+    // realNow로부터 sec초 뒤에 도착하는 열차
+    function realTrain(sec: number): Arrival {
+        return { trainNo: "?", arrivalAt: realNow + sec * 1000 } as Arrival;
+    }
+
+    it.each([
+        { sec: 330, kind: "walk" },
+        { sec: 329, kind: "run" },
+    ])("walk 경계: 남은 $sec → $kind", ({ sec, kind }) => {
+        expect(judgeTrain(realTrain(sec), realNow, need, settings).kind).toBe(kind);
+    });
+
+    it("전부 miss → platformAt = now + 300 × 1000", () => {
+        const v = judge([realTrain(150)], realNow, input, settings);
+        if (v.kind !== "keep-walking") throw new Error(`kind: ${v.kind}`);
+        expect(v.platformAt).toBe(realNow + 300 * 1000);
+    });
+});
+describe("10. 설정을 바꿨을 때", () => {
+    it.each([
+        { sec: 360, kind: "walk" },
+        { sec: 359, kind: "run" },
+    ])("여유 60초: 남은 $sec → $kind", ({ sec, kind }) => {
+        expect(judgeTrain(train(sec), now, need, { ...settings, marginSec: 60 }).kind).toBe(kind);
+    });
+
+    it("역 안 이동 90초 → 300초는 300 / 195, 375m는 390 / 240", () => {
+        const s = { ...settings, stationOverheadSec: 90 };
+        expect(needSeconds({ walkSec: 300 }, s)).toEqual({ walk: 300, run: 195 });
+        expect(needSeconds({ meters: 375 }, s)).toEqual({ walk: 390, run: 240 });
+    });
+
+    it("걷기 5.4 · 뛰기 10.5 → 375m는 310 / 189", () => {
+        const s = { ...settings, walkSpeed: 5.4, runSpeed: 10.5 };
+        expect(needSeconds({ meters: 375 }, s)).toEqual({ walk: 310, run: 189 });
+    });
+
+    it("걷기 3.6 · 뛰기 6.0 → 330초는 330 / 222", () => {
+        const s = { ...settings, walkSpeed: 3.6, runSpeed: 6.0 };
+        expect(needSeconds({ walkSec: 330 }, s)).toEqual({ walk: 330, run: 222 });
+    });
+});
+
+
+describe("11. 천천히 (slow)", () => {
+    it.each([
+        { sec: 220, kind: "slow" },
+        { sec: 219, kind: "walk" },
+    ])("승강장까지 40초: 남은 $sec → $kind", ({ sec, kind }) => {
+        const need40 = needSeconds({ walkSec: 40 }, settings); // 걸으면 40 · 뛰면 40
+        expect(judgeTrain(train(sec), now, need40, settings).kind).toBe(kind);
+    });
+
+    it("judge: 480초 뒤 → slow", () => {
+        expect(judge([train(480)], now, input, settings).kind).toBe("slow");
+    });
+});
+
+
+describe("12. 뒤 열차와 순서", () => {
+    it("tight여도 뒤 열차는 later에 남는다", () => {
+        const v = judge([train(159, "A"), train(160, "B"), train(400, "C")], now, input, settings);
+        if (v.kind !== "tight") throw new Error(`kind: ${v.kind}`);
+        expect(v.missed.map((t) => t.arrival.trainNo)).toEqual(["A"]);
+        expect(v.main.arrival.trainNo).toBe("B");
+        expect(v.later.map((t) => t.arrival.trainNo)).toEqual(["C"]);
+    });
+
+    it("전부 miss여도 trains는 도착 순", () => {
+        const v = judge([train(150, "B"), train(50, "A")], now, input, settings);
+        if (v.kind !== "keep-walking") throw new Error(`kind: ${v.kind}`);
+        expect(v.trains.map((t) => t.arrival.trainNo)).toEqual(["A", "B"]);
+    });
+
+    it("이미 떠난 열차만 있으면 empty", () => {
+        expect(judge([train(-5)], now, input, settings)).toEqual({ kind: "empty" });
+    });
+});
